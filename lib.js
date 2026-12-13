@@ -5,6 +5,7 @@
  */
 
 const crypto = require('crypto');
+const { derive } = require('./usage-fields');
 
 // Hash an identifier into a short, stable, non-reversible id. Derived from the
 // high-entropy UUID (falling back to email) so the public log can still group
@@ -37,6 +38,9 @@ function flatten(rec) {
     spend_limit_usd: u.spend ? minor(u.spend.limit) : null,
     spend_pct: u.spend ? u.spend.percent : null,
     extra_usage_enabled: u.extra_usage ? !!u.extra_usage.is_enabled : null,
+    // weekly_scoped_* (model-scoped weekly limit), duet_credit_*, wk_<product>_*:
+    // see usage-fields.js. weekly_sonnet_* above stay as they were for old rows.
+    ...derive(u),
     raw: u,
   };
 }

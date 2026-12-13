@@ -130,6 +130,7 @@
 
 <div class="tooltip" id="tip"></div>
 
+<script src="usage-fields.js"></script>
 <script>
 const PALETTE=['--c0','--c1','--c2','--c3','--c4','--c5','--c6','--c7']
   .map(v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim());
@@ -138,10 +139,23 @@ const PALETTE=['--c0','--c1','--c2','--c3','--c4','--c5','--c6','--c7']
 const METRICS=[
   {k:'five_hour_pct',   label:'5-hour session',     unit:'%'},
   {k:'weekly_all_pct',  label:'Weekly (all models)',unit:'%'},
-  {k:'weekly_sonnet_pct',label:'Weekly Sonnet',     unit:'%'},
+  {k:'weekly_scoped_pct',label:'Weekly model-scoped (Sonnet, now Fable)',unit:'%'},
   {k:'spend_pct',       label:'Extra-usage spend',  unit:'%'},
   {k:'spend_used_usd',  label:'Extra-usage spend',  unit:'$'},
+  {k:'duet_credit_pct', label:'Claude Duet credit (weekly)',unit:'%'},
+  {k:'duet_credit_used_usd',label:'Claude Duet credit used',unit:'$'},
 ];
+// Per-product weekly metrics (wk_<key>_pct) are added in boot() from the keys
+// the rows actually carry, so a new product shows up without a page change.
+function addProductMetrics(rows){
+  const labels={};
+  for(const r of rows) Object.assign(labels,r.weekly_products||{});
+  for(const key of Object.keys(labels).sort()){
+    const k='wk_'+key+'_pct';
+    const name=String(labels[key]).replace(/[<>&"']/g,'');  // payload text goes into innerHTML
+    if(!METRICS.some(m=>m.k===k)) METRICS.push({k,label:'Weekly limit used by '+name,unit:'%'});
+  }
+}
 
 let ROWS=[];          // parsed rows
 let SERIES=[];        // [{id,user,org,color}]
@@ -158,7 +172,10 @@ function parseJsonl(text){
 }
 
 function boot(rows){
+  // Rows imported before usage-fields.js existed get the derived fields from their raw payload.
+  if(window.usageFields) rows.forEach(window.usageFields.backfill);
   ROWS=rows.sort((a,b)=>new Date(a.ts)-new Date(b.ts));
+  addProductMetrics(ROWS);
   // build series list
   const seen=new Map();
   for(const r of ROWS){
@@ -220,8 +237,9 @@ function renderCards(){
   const fields=[
     {k:'five_hour_pct',label:'5-hour',unit:'%'},
     {k:'weekly_all_pct',label:'Weekly all',unit:'%'},
-    {k:'weekly_sonnet_pct',label:'Weekly Sonnet',unit:'%'},
+    {k:'weekly_scoped_pct',label:'Weekly scoped',unit:'%',sub:r=>r.weekly_scoped_model?String(r.weekly_scoped_model).replace(/[<>&"']/g,''):null},
     {k:'spend_pct',label:'Extra-usage',unit:'%',sub:r=>r.spend_used_usd!=null?`$${(+r.spend_used_usd).toFixed(0)} / $${r.spend_limit_usd}`:null},
+    {k:'duet_credit_pct',label:'Duet credit',unit:'%',sub:r=>r.duet_credit_used_usd!=null?`$${(+r.duet_credit_used_usd).toFixed(0)} / $${r.duet_credit_limit_usd}`:null},
   ];
   const box=document.getElementById('cards');
   if(!rows.length){box.innerHTML='<div class="empty">No series selected.</div>';return;}
@@ -233,10 +251,11 @@ function renderCards(){
       const c=sevColor(v), w=Math.max(2,Math.min(100,v));
       const sub=f.sub?f.sub(r):null;
       return `<div class="metric"><div class="top"><span>${f.label}${sub?` <span style="color:var(--faint)">${sub}</span>`:''}</span>`+
-        `<span class="v" style="color:${c}">${v}%</span></div>`+
+        `<span class="v" style="color:${c}">${Math.round(v*10)/10}%</span></div>`+
         `<div class="bar"><i style="width:${w}%;background:${c}"></i></div></div>`;
     }).join('');
-    const worst=Math.max(r.five_hour_pct||0,r.weekly_all_pct||0,r.weekly_sonnet_pct||0,r.spend_pct||0);
+    // Duet credit is left out: running it down moves work onto plan limits, it doesn't block.
+    const worst=Math.max(r.five_hour_pct||0,r.weekly_all_pct||0,r.weekly_sonnet_pct||0,r.weekly_scoped_pct||0,r.spend_pct||0);
     const wc=sevColor(worst);
     return `<div class="card">
       <div class="who"><span class="dot" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${s.color}"></span>${r.user_name}

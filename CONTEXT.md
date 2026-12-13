@@ -9,7 +9,8 @@ person's ledger out of this file.
 ## Purpose
 
 1. **Federation (public):** a shared time series of how close each user/org is to
-   their claude.ai limits (5-hour, weekly, Sonnet weekly, extra-usage spend).
+   their claude.ai limits (5-hour, weekly, model-scoped weekly, extra-usage spend,
+   per-product weekly split, Claude Duet credit).
    Several people contribute.
 2. **Session usage (public, anonymized):** closed-hour token/cost rollups from local
    Claude Code **and Cowork** transcripts, by model, entrypoint, skill, MCP tool,
@@ -26,6 +27,7 @@ person's ledger out of this file.
 | piece | what it does |
 |---|---|
 | `lib.js` | `anonId` (sha256→12 hex), `scrubEmail`, `flatten` of a `/usage` payload, dedupe key |
+| `usage-fields.js` | UMD, shared by `lib.js` and `dashboard.html`: derived fields from a `/usage` payload — `weekly_scoped_*` (model-scoped weekly limit), `duet_credit_*`, `wk_<product>_pct/_share`; `backfill` fills old rows from their `raw` in the page |
 | `import.js` | raw browser snapshot → anonymized rows appended to `data/usage-log.jsonl` |
 | `collector.js` | optional local HTTP collector (`:8787`) for direct POST from the browser |
 | `session-lib.js` | transcript engine: streaming reader, group lines by `requestId`, subagents rolled under the parent session, Claude Code + Cowork scan, pricing, redaction, closed-hour rollup, validation |
@@ -40,7 +42,7 @@ person's ledger out of this file.
 | `.claude/skills/log-session-usage/` | `log_and_push_sessions.sh` (import → validate → staged-file gate → envelope verify → PII gate → push), `scripts/sweep.sh` (hourly), `scripts/onboard.sh`, `SETUP-NEW-MACHINE.md`, `com.thirdsphere.federation-sweep.plist` |
 | `tenants/` (public, encrypted) | `recipient.pub.pem` + `<tenant>/<machine>/<YYYY-MM-DD>.enc` |
 | `local/` (gitignored) | `ledger.jsonl`, `summary.json`, `dashboard/{facts.csv,sessions.csv,tenants.json}`, `identity`, `tenant.json` (machine id + salt + pinned fingerprint), `recipient.key.pem` (owner only), `sweep.log` |
-| `test/` | `node --test` — 44 tests |
+| `test/` | `node --test` — 52 tests (in the Cowork sandbox set `TMPDIR` to a mounted folder; its `/tmp` fills up) |
 
 Governing spec for the browser snapshot task: `~/Projects/specs/specs/federation-usage-log-hourly.md`
 (owner roscel; invariants: raw snapshot outside repo, append-only, PII gate, skip-is-reported).
@@ -50,6 +52,20 @@ Zero runtime dependencies, CommonJS, Node stdlib only.
 ## Data sources
 
 - **claude.ai limits** — only via the logged-in browser (`/api/organizations/{org}/usage`).
+  Every row keeps the whole payload as `raw`. Shape changes seen by late 2026:
+  `seven_day_sonnet` is null and the model-scoped weekly limit lives in
+  `limits[]` (`kind: weekly_scoped`, `scope.model.display_name`, currently "Fable");
+  `seven_day_breakdown.rows` splits weekly use by product (`claude_code`, `chat`,
+  `cowork`, `other`, plus any new key); `maple_sundial` is the **Claude Duet
+  thank-you credit** (weekly dollar credit, 24-hour cap, end date), matched to the
+  usage page on 2026-12-12. Most work draws on that credit before plan limits, so
+  while it lasts the weekly % understates consumption — read `duet_credit_*` too.
+- **Coverage gap: cloud surfaces.** The session sources below are transcripts on
+  this Mac. **Claude Duet** (runs in its own cloud VM; background checks every few
+  hours count against the shared plan limits) and **claude.ai chat** leave no local
+  transcript, so they appear in the limits snapshot (weekly %, `wk_<product>_*`,
+  Duet credit) but never in the session ledger, facts or the private Dashboard.
+  A gap between weekly % and the ledger's tokens is these surfaces.
 - **Claude Code** — `~/.claude/projects/<slug>/<session>.jsonl` (+ `subagents/`);
   `entrypoint` `cli` / `claude-desktop` (the Code tab).
 - **Cowork** — `~/Library/Application Support/Claude/local-agent-mode-sessions/<account>/<org>/<session>/.claude/projects/session/*.jsonl`
@@ -164,6 +180,14 @@ Re-pricing assumes the same tokens on the cheaper model — a lead to test, not 
   and "always hashed" for other people). Recipient key fingerprint
   `006d2850ff552a910b64664cb30c32cfd2b4f6c7c2a476cb10805c4ef6428f53`.
 
+- 2026-12-12 — Claude Duet in use (Stonly). Added `usage-fields.js`: model-scoped
+  weekly limit from `limits[]` (the dashboard's "Weekly Sonnet" line had been empty
+  since `seven_day_sonnet` went null), per-product weekly split, Duet credit fields.
+  `weekly_sonnet_*` kept as they were; the public dashboard back-fills old rows from
+  `raw` (one implementation, UMD like `score.js`). Documented the cloud-surface gap.
+  Duet credit stays out of the card's "worst" severity: running it down moves work
+  onto plan limits rather than blocking.
+
 ## Open items
 
 - [ ] Tell roscel (spec owner) this node snapshots every 4h, not hourly.
@@ -172,3 +196,8 @@ Re-pricing assumes the same tokens on the cheaper model — a lead to test, not 
       once used on this Mac (path key = account/org).
 - [ ] Tune `RULES` after the first moves are tried; record outcomes here.
 - [ ] Optional: show the limits snapshot series on the private Dashboard.
+- [ ] Private Dashboard: an "unattributed" line (weekly % from snapshots vs ledger
+      tokens) to size Duet + chat use that has no local transcript.
+- [ ] The Duet credit ends 2027-01-08; after that the `duet_credit_*` fields go null
+      and the weekly % is the whole story again. Re-check the key if it reappears.
+- [ ] Watch whether Duet gets its own `seven_day_breakdown` key or lands in `other`.
