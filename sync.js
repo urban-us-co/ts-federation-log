@@ -115,7 +115,9 @@ function readLedger(file = path.join(LOCAL, 'ledger.jsonl')) {
 }
 
 // Write envelopes for closed UTC days that have no file yet. Returns written paths.
-function push({ ledgerRows = readLedger(), tenant = readTenant(), now = new Date() } = {}) {
+function push({ ledgerRows = readLedger(), tenant = readTenant(), now = new Date(), links } = {}) {
+  // Links tie this person's public limit snapshots to their (possibly hashed) account label.
+  const accounts = links || defaultLinks({ labels: tenant.labels, salt: tenant.salt });
   const pubPem = fs.readFileSync(PUB(), 'utf8');
   const fp = fingerprint(pubPem);
   if (fp !== tenant.recipient_fingerprint) {
@@ -136,6 +138,7 @@ function push({ ledgerRows = readLedger(), tenant = readTenant(), now = new Date
       tenant: { tenant: tenant.tenant, machine: tenant.machine, display_name: tenant.display_name, labels: tenant.labels },
       facts: fByDay.get(day) || [],
       sessions: sByDay.get(day) || [],
+      accounts,
     };
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(file, JSON.stringify(encrypt(body, pubPem, { tenant: tenant.tenant, machine: tenant.machine, day })) + '\n');
@@ -161,7 +164,12 @@ function envelopeFiles() {
 
 // Collector: own rows from the local ledger (fresh, clear labels, today included)
 // + every other machine's decrypted days.
-function collect({ ledgerRows = readLedger(), tenant = readTenant(), privPem = fs.readFileSync(PRIV(), 'utf8'), now = new Date() } = {}) {
+// Also returns `links`: hashed user|org of the public limits log -> {tenant,
+// account}, from this machine's own Cowork folders and from the links each other
+// machine puts in its day files (the latest day wins).
+function collect({ ledgerRows = readLedger(), tenant = readTenant(), privPem = fs.readFileSync(PRIV(), 'utf8'), now = new Date(), ownLinks = defaultLinks({ labels: 'clear' }) } = {}) {
+  const { cleanLinks } = require('./limits');
+  const links = new Map();
   const own = buildFacts(ledgerRows, { tenant: tenant.tenant, machine: tenant.machine }, { labels: 'clear' });
   const facts = [...own.facts];
   const sessions = [...own.sessions];
@@ -185,6 +193,7 @@ function collect({ ledgerRows = readLedger(), tenant = readTenant(), privPem = f
     const t = tenants.get(k) || { tenant: env.tenant, machine: env.machine, display_name: null, labels: null, days: 0, last_day: null, own: false };
     t.display_name = (body.tenant && body.tenant.display_name) || t.display_name;
     t.labels = (body.tenant && body.tenant.labels) || t.labels;
+    for (const l of cleanLinks(body.accounts)) links.set(l.limits_key, { tenant: env.tenant, account: l.account });
     t.days += 1;
     if (!t.last_day || env.day > t.last_day) t.last_day = env.day;
     tenants.set(k, t);
@@ -195,7 +204,15 @@ function collect({ ledgerRows = readLedger(), tenant = readTenant(), privPem = f
   mine.last_day = [...ownDays].sort().pop() || null;
   facts.sort((a, b) => a.ts_hour.localeCompare(b.ts_hour));
   sessions.sort((a, b) => a.day.localeCompare(b.day));
-  return { facts, sessions, tenants: [...tenants.values()].map((t) => ({ ...t, generated_at: now.toISOString() })), problems };
+  for (const l of cleanLinks(ownLinks)) links.set(l.limits_key, { tenant: tenant.tenant, account: l.account }); // own Mac wins
+  return { facts, sessions, tenants: [...tenants.values()].map((t) => ({ ...t, generated_at: now.toISOString() })), problems, links };
+}
+
+// This machine's Cowork accounts as links (see limits.js accountLinks).
+function defaultLinks(policy) {
+  const { accountLinks } = require('./limits');
+  const { coworkRootFor } = require('./session-lib');
+  try { return accountLinks(coworkRootFor(), policy); } catch { return []; }
 }
 
 function writeDashboard(out, dir = path.join(LOCAL, 'dashboard')) {
@@ -203,6 +220,14 @@ function writeDashboard(out, dir = path.join(LOCAL, 'dashboard')) {
   fs.writeFileSync(path.join(dir, 'facts.csv'), toCsv(out.facts, FACT_COLUMNS));
   fs.writeFileSync(path.join(dir, 'sessions.csv'), toCsv(out.sessions, SESSION_COLUMNS));
   fs.writeFileSync(path.join(dir, 'tenants.json'), JSON.stringify(out.tenants) + '\n');
+  // claude.ai limit snapshots of every linked person (limits.js), when collect() was given them.
+  if (out.limits) fs.writeFileSync(path.join(dir, 'limits.csv'), toCsv(out.limits.rows, out.limits.columns));
+}
+
+// Limit snapshots for every person linked in collect()'s `links`, from the public log.
+function teamLimits(links) {
+  const { readLog, buildLimits } = require('./limits');
+  return buildLimits(readLog(path.join(ROOT, 'data', 'usage-log.jsonl')), links);
 }
 
 function parseArgs(argv) {
@@ -230,8 +255,9 @@ function main(argv = process.argv.slice(2)) {
       for (const f of written) console.log(path.relative(ROOT, f));
     } else if (cmd === 'collect') {
       const out = collect();
+      out.limits = teamLimits(out.links);
       writeDashboard(out);
-      console.log(`collected ${out.facts.length} fact row(s), ${out.sessions.length} session-day row(s) from ${out.tenants.length} machine(s)`);
+      console.log(`collected ${out.facts.length} fact row(s), ${out.sessions.length} session-day row(s) from ${out.tenants.length} machine(s); ${out.limits.rows.length} limit snapshot(s)`);
       for (const p of out.problems) console.error(`skip: ${p}`);
     } else if (cmd === 'verify') {
       const bad = o._.map((f) => checkEnvelopeText(fs.readFileSync(f, 'utf8'), f)).filter(Boolean);

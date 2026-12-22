@@ -69,6 +69,30 @@ test('collect merges other machines (hashed) with own local rows (clear), skippi
   assert.equal(own.facts.length, 0);
 });
 
+test('day files carry account links; collect maps limit snapshots to the sending person, own Mac winning', () => {
+  const t2 = { tenant: 'eeeeeeeeeeee', machine: 'ffffffffffff', display_name: 'Teammate', labels: 'hashed', salt: 's2', recipient_fingerprint: fp };
+  const KEY = 'aaaaaaaaaaaa|bbbbbbbbbbbb';
+  const links = [{ limits_key: KEY, account: 'x0123456789ab' }, { limits_key: 'bad', account: 'y' }];
+  const written = sync.push({ ledgerRows: [row({ ts: '2026-11-01T10:00:00Z' })], tenant: t2, now: NOW, links });
+  assert.equal(written.length, 1);
+  const me = { tenant: 'cccccccccccc', machine: 'dddddddddddd', display_name: 'Me', labels: 'clear', salt: 'x', recipient_fingerprint: fp };
+  const out = sync.collect({ ledgerRows: [], tenant: me, privPem, now: NOW, ownLinks: [{ limits_key: '111111111111|222222222222', account: 'acct8/org8' }] });
+  assert.deepEqual(out.links.get(KEY), { tenant: 'eeeeeeeeeeee', account: 'x0123456789ab' });
+  assert.deepEqual(out.links.get('111111111111|222222222222'), { tenant: 'cccccccccccc', account: 'acct8/org8' });
+  assert.equal(out.links.has('bad'), false); // malformed links from a teammate are dropped
+  const mine = sync.collect({ ledgerRows: [], tenant: me, privPem, now: NOW, ownLinks: [{ limits_key: KEY, account: 'mine' }] });
+  assert.deepEqual(mine.links.get(KEY), { tenant: 'cccccccccccc', account: 'mine' });
+});
+
+test('the collect command itself rewrites limits.csv (a stale copy must not survive)', () => {
+  const dir = path.join(tmp, 'local', 'dashboard');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'limits.csv'), 'stale\n');
+  const out = require('node:child_process').execFileSync(process.execPath, [path.join(__dirname, '..', 'sync.js'), 'collect'], { env: process.env, encoding: 'utf8' });
+  assert.match(out, /limit snapshot\(s\)/);
+  assert.match(fs.readFileSync(path.join(dir, 'limits.csv'), 'utf8'), /^ts,series,tenant,account,/);
+});
+
 test('verify rejects anything that is not a bare envelope', () => {
   assert.match(sync.checkEnvelopeText('{"facts":[]}'), /unexpected fields/);
   assert.match(sync.checkEnvelopeText('not json'), /not JSON/);

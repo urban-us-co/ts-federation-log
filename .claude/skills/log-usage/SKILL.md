@@ -30,6 +30,9 @@ anonymize via the repo's `import.js`, and append one row per org to
 The federation is only useful if it's continuous: a single snapshot is a dot, a
 **verified hourly time series**.
 So the expectation for participants is an **hourly** contribution. 
+(Third Sphere teammates run it every 4 hours as part of the team setup in
+`.claude/skills/log-session-usage/SETUP-NEW-MACHINE.md`; that cadence is enough for
+the team dashboard.)
 
 **On first run, offer to schedule it** (and explain the requirement), using
 Claude Code's **`/schedule`** feature (the `scheduled-tasks` tools). Create a

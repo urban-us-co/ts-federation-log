@@ -42,7 +42,8 @@ person's ledger out of this file.
 | `.claude/skills/log-session-usage/` | `log_and_push_sessions.sh` (import → validate → staged-file gate → envelope verify → PII gate → push), `scripts/sweep.sh` (hourly), `scripts/onboard.sh`, `SETUP-NEW-MACHINE.md`, `com.thirdsphere.federation-sweep.plist` |
 | `tenants/` (public, encrypted) | `recipient.pub.pem` + `<tenant>/<machine>/<YYYY-MM-DD>.enc` |
 | `local/` (gitignored) | `ledger.jsonl`, `summary.json`, `dashboard/{facts.csv,sessions.csv,tenants.json}`, `identity`, `tenant.json` (machine id + salt + pinned fingerprint), `recipient.key.pem` (owner only), `sweep.log` |
-| `test/` | `node --test` — 52 tests (in the Cowork sandbox set `TMPDIR` to a mounted folder; its `/tmp` fills up) |
+| `limits.js` | PRIVATE: limit snapshots of every linked person → `local/dashboard/limits.csv`; `accountLinks` / `cleanLinks` for the links sent in day files |
+| `test/` | `node --test` — 59 tests (in the Cowork sandbox set `TMPDIR` to a mounted folder; its `/tmp` fills up) |
 
 Governing spec for the browser snapshot task: `~/Projects/specs/specs/federation-usage-log-hourly.md`
 (owner roscel; invariants: raw snapshot outside repo, append-only, PII gate, skip-is-reported).
@@ -102,10 +103,11 @@ published before 2026-11-04 carry the old Opus 4.x price.
   push) → `sync.js collect` on the machine holding `local/recipient.key.pem`.
   Identity from `TS_FED_IDENTITY` or `local/identity` (must stay constant or the
   public series splits). Log: `local/sweep.log`.
-- **Every 4 hours (Cowork scheduled task `federation-usage-snapshot-4h`)** — Part A:
+- **Daily, 1:23 PM local (Cowork scheduled task `federation-usage-snapshot-4h`; every 4h
+  until 2026-12-21, the id kept its old name)** — Part A:
   claude.ai limits snapshot via Claude in Chrome → `log_and_push.sh`. Part B (at most
-  daily): upload `facts.csv`, `sessions.csv`, `tenants.json` to the private
-  Dashboard, repoint its three datasets, delete the previous files.
+  daily): upload `facts.csv`, `sessions.csv`, `tenants.json`, `limits.csv` to the
+  private Dashboard, repoint its four datasets, delete the previous files.
 - **New machine / person** — `SETUP-NEW-MACHINE.md` prompt → `onboard.sh`.
 - By hand: `node session-usage.js report --by=account`, `node session-usage.js ledger --top=20`,
   `node sync.js collect`.
@@ -136,7 +138,53 @@ published before 2026-11-04 carry the old Opus 4.x price.
 ## Dashboard v2 (2026-11)
 
 Datasets `facts` (CSV, ~29K rows / 6 MB for 5 months on one machine), `sessions`
-(CSV), `tenants` (JSON); page files `index.html` + `score.js`. All filtering is in
+(CSV), `tenants` (JSON), `limits` (CSV, added 2026-12-12); page files `index.html` +
+`score.js`, which live only in the artifact's store (a backup copy of the page is
+kept at `local/dashboard/index.html`, gitignored).
+
+**Plan limits section (2026-12-12; team-wide 2026-12-13).** `limits.csv` = the rows
+of `data/usage-log.jsonl` that are **linked** to a dashboard person. A link is
+`limits_key` (the public log's own `anonId(account uuid)|anonId(org uuid)`, from the
+Cowork folder names `<account-uuid>/<org-uuid>`) → `{tenant, account}`, where
+`account` is the facts account label as that machine writes it (`acct8/org8`, or its
+HMAC with the person's salt when labels are hashed). The owner's Mac links its own
+folders (`collect` ownLinks, these win); every other machine puts its links in each
+new day file (`push` → body `accounts`, `limits.js accountLinks`), so a teammate is
+linked from their first closed day after pulling this code (the hourly sweep pulls
+it automatically). `cleanLinks` keeps only the expected shape from teammates' files.
+Assumption: the claude.ai `/api/account` uuid equals the Cowork account folder uuid
+(verified for the owner). Unlinked contributors stay out. `limits.csv` has a `tenant`
+column; rows written before it count as the owner's on the page. Written by
+`sync.js collect` (`teamLimits`). The page shows the person in the Person filter (the
+owner when Everyone), plus an "Everyone's latest snapshot" table (calc
+`limits-people`). The page
+shows weekly / 5-hour / one-model limits over time, the weekly limit split by product
+with products that leave no local transcript (chat, `claude_duet`, other) set apart,
+and the Duet credit beside this account's API-priced local work in the same credit
+week. Calcs `limits-now`, `limits-products`, `duet-local`. "Unattributed" uses
+claude.ai's own product split (share × weekly %), not a model fitted to tokens:
+measured on 2026-12-12, local API-priced work ran well above the Duet credit drawn in
+the same hours, so credit dollars and API prices don't subtract. Only the date range
+and account filters apply to this section.
+
+**Subscription value (2026-12-13).** API-priced work is framed as what the work would
+have cost on the API, weighed against what was paid (Stonly's choices: compare
+against **each tracked person's own seat**, and count **Claude Code as covered by the
+subscription**). Datasets `seats` (`local/dashboard/seats.json`, fixed: tenant →
+seat, monthly price, `limits_account`) and `team_bill` (`team_bill.json`: every Team
+invoice summed by month, read from claude.ai Billing on 2026-12-13). Seat types and
+prices stay in those private files, not here. Overage = the
+seat's own extra-usage spend from the limit snapshots: a running total that resets at
+the start of each **UTC** month (local-month keys put the post-reset reading in the
+old month; that bug was caught in a harness run), so per month = last reading by the
+range end − last reading before the range start; months where snapshots leave a gap
+of more than 3 days are flagged as possibly undercounted. Calcs `sub-months`,
+`sub-total`; tiles "Paid: seat + overage" and "Saved vs API prices", a lede
+sentence, a by-month table and the whole-team bill table. Only date range and
+person/account filters apply. The whole-team usage-credit buys are mostly other
+seats' overage, not the tracked seat's (figures stay in the private files, not here).
+
+All filtering is in
 the page, in the viewer's local time: date presets + from/to, time-of-day range
 (wraps past midnight), weekdays/weekends, session type (Scheduled / On demand /
 Dispatched / Claude Code), person, account. Filters are `dash.setParams` names no
@@ -187,17 +235,46 @@ Re-pricing assumes the same tokens on the cheaper model — a lead to test, not 
   `raw` (one implementation, UMD like `score.js`). Documented the cloud-surface gap.
   Duet credit stays out of the card's "worst" severity: running it down moves work
   onto plan limits rather than blocking.
+- 2026-12-12 — private Dashboard gets the limit snapshots (Stonly: "yes" to joining
+  the two views). New `limits.js` + `limits` dataset + Plan limits section; the 4h
+  task's Part B now uploads four files. Duet's key in the product split is
+  `claude_duet` (seen in the log). Public and private dashboards stay separate pages:
+  the public one is the federation view, the private one is the owner's.
+- 2026-12-13 — the private Dashboard is for the whole team (Stonly). Limits and
+  subscription value are per person: account links travel in the encrypted day
+  files; seats are per tenant in `seats.json` (overage = that tenant's own snapshots;
+  `limits_account` optional, narrows the owner to the Team org). Team setup prompt
+  rewritten in `.claude/skills/log-session-usage/SETUP-NEW-MACHINE.md`: session sweep
+  + limits task every 4h at a random minute (replaces the older hourly
+  `federation-usage-log-hourly` prompt, which the new one updates in place). Sharing
+  the dashboard exposes the owner's clear labels and the team bill to every viewer.
+- 2026-12-21 — `limits.csv` had been frozen since 2026-12-12: its code sat unmerged on
+  the local branch `private-dashboard-limits`, and `main`'s `collect` left the old file
+  in place without an error. Squash-merged here (Stonly approved), with a CLI test that
+  `collect` writes the file. The snapshot task now checks the age of `limits.csv`, not
+  only that it exists. Stonly's snapshot went from every 4h to daily the same day;
+  the teammate setup prompt still says every 4h.
 
 ## Open items
 
-- [ ] Tell roscel (spec owner) this node snapshots every 4h, not hourly.
+- [ ] Tell roscel (spec owner) this node snapshots daily (every 4h until 2026-12-21), not hourly.
 - [ ] README still says "Codex.ai" for "Claude.ai" in places (stray find-and-replace).
 - [ ] Codex sessions as a third source; second Cowork account appears automatically
       once used on this Mac (path key = account/org).
 - [ ] Tune `RULES` after the first moves are tried; record outcomes here.
-- [ ] Optional: show the limits snapshot series on the private Dashboard.
-- [ ] Private Dashboard: an "unattributed" line (weekly % from snapshots vs ledger
-      tokens) to size Duet + chat use that has no local transcript.
+- [x] Show the limits snapshot series on the private Dashboard (2026-12-12, Plan limits).
+- [x] Private Dashboard: size Duet + chat use with no local transcript (2026-12-12, from
+      claude.ai's product split).
+- [ ] `team_bill.json` and `seats.json` are hand-made snapshots: refresh when seats or
+      prices change (or add a monthly read of claude.ai Billing to the snapshot task).
+- [ ] Add each teammate's seat to `seats.json` once their first day syncs (and the
+      TS Team machine's, if it is still used).
+- [ ] Decide whether the owner's labels should be hashed while the dashboard is
+      shared with the team.
+- [ ] Teammates' older envelopes carry no links; only days closed after they pull
+      this code link their limits.
+- [ ] Limits are now sampled once a day, so most 5-hour peaks are missed; go back to
+      several runs a day if that view turns out to matter.
 - [ ] The Duet credit ends 2027-01-08; after that the `duet_credit_*` fields go null
       and the weekly % is the whole story again. Re-check the key if it reappears.
 - [ ] Watch whether Duet gets its own `seven_day_breakdown` key or lands in `other`.

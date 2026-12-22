@@ -1,5 +1,11 @@
 # Set up the hourly contribution on another machine
 
+> **Third Sphere teammates (2026-12-13 on):** use
+> `.claude/skills/log-session-usage/SETUP-NEW-MACHINE.md` instead. It sets up both
+> the session sweep and a limits snapshot every 4 hours, which together feed the
+> team's private Claude usage map. The prompt below only logs limits, hourly, and is
+> kept for contributors outside the team.
+
 Paste the prompt below into Codex (the desktop/app build — `/schedule`
 tasks run inside the open app, where the connected Chrome is reachable) on the
 other machine. It locates the repo (clones it if missing), then creates the same
