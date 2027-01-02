@@ -278,3 +278,17 @@ Re-pricing assumes the same tokens on the cheaper model — a lead to test, not 
 - [ ] The Duet credit ends 2027-01-08; after that the `duet_credit_*` fields go null
       and the weekly % is the whole story again. Re-check the key if it reappears.
 - [ ] Watch whether Duet gets its own `seven_day_breakdown` key or lands in `other`.
+
+## Budget line for Standup 3.0 (2027-01-01)
+
+`budget.js` (tests: `test/budget.test.js`) turns `local/dashboard/facts.csv` + `team_bill.json` into
+`local/dashboard/budget.json` (gitignored, so no dollar figures reach this shared repo) and prints one
+Notion line for the Budget section of the Standup 3.0 page (447e969a584781c6a2e7c0b6dae621fd).
+Monthly fields: build_hours (distinct hours with interactive/code/dispatched activity, own tenant),
+automation_hours (scheduled), claude_bill_usd (seat invoice + usage credits; `claude_bill_complete`
+false until the seat invoice is in team_bill.json), api_equiv_usd. Known gaps, stated in the line
+itself: claude.ai chat/cloud sessions, other machines, API-key (console) and OpenAI bills are not
+counted. team_bill.json is filled by hand from claude.ai Billing (last read 2026-12-13), so the
+current month's bill lags. Ceiling and cap numbers are set by the team (Standup 3.0 bead su3-2q5.5).
+Planned wiring (at Standup 3.0 cutover, needs SB's OK): federation-usage-snapshot-4h Part B runs
+`node budget.js` after `sync.js collect` and swaps the Notion callout that starts `<b>AI budget — as of`.
